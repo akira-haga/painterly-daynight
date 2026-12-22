@@ -11,12 +11,15 @@ import { kuwaharaPass, type KuwaharaNode } from "../effects/KuwaharaNode";
 import { outlinePass, type OutlineNode } from "../effects/OutlineNode";
 import { finalPass, type FinalNode } from "../effects/FinalNode";
 import { createQualityProbe } from "../lib/auto-quality";
+import { createPerfMonitor, DEBUG, publishPerf } from "../lib/perf-monitor";
 import { requestFrames, stopFrames } from "../lib/render-ticker";
 import { useSceneControls } from "./scene-controls";
 import { Model } from "./Model";
 
 const BRUSH_FPS = 20;
 const PROBE_FPS = 12;
+const DEBUG_FPS = 60;
+const DEBUG_PUBLISH_MS = 500;
 
 export type AutoLowInfo = { ms: number; restore: () => void };
 
@@ -111,6 +114,32 @@ export function Scene({
     [gl, setControls, onAutoLow],
   );
 
+  const perfMonitor = useMemo(
+    () => (DEBUG ? createPerfMonitor(gl) : null),
+    [gl],
+  );
+
+  useEffect(() => {
+    if (!perfMonitor) return;
+    requestFrames("debug", DEBUG_FPS, invalidate);
+    const isWebGL = (gl.backend as unknown as { isWebGLBackend?: boolean })
+      .isWebGLBackend;
+    const timer = window.setInterval(() => {
+      publishPerf({
+        ...perfMonitor.stats(),
+        backend: isWebGL ? "WebGL2" : "WebGPU",
+        width: gl.domElement.width,
+        height: gl.domElement.height,
+        devicePixelRatio: window.devicePixelRatio,
+        quality,
+      });
+    }, DEBUG_PUBLISH_MS);
+    return () => {
+      clearInterval(timer);
+      stopFrames("debug");
+    };
+  }, [gl, perfMonitor, quality, invalidate]);
+
   useEffect(() => {
     if (!isMeasuring) return;
     requestFrames("probe", PROBE_FPS, invalidate);
@@ -151,7 +180,9 @@ export function Scene({
   }, [gl, brushNode, brushEnabled, lowQuality, invalidate]);
 
   useFrame(() => {
-    const render = () => renderPipeline.render();
+    const render = perfMonitor
+      ? () => perfMonitor.measure(() => renderPipeline.render())
+      : () => renderPipeline.render();
     if (isMeasuring) probe(render);
     else render();
     if (!hasDrawn.current) {

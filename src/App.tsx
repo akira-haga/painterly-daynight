@@ -8,8 +8,10 @@ import { OrbitControls } from "@react-three/drei";
 import { Suspense, useCallback, useState } from "react";
 import * as THREE from "three/webgpu";
 import { LoadingScreen } from "./components/LoadingScreen";
+import { PerfOverlay } from "./components/PerfOverlay";
 import { QualityNotice } from "./components/QualityNotice";
 import { Scene, type AutoLowInfo } from "./components/Scene";
+import { DEBUG } from "./lib/perf-monitor";
 
 declare module "@react-three/fiber" {
   // eslint-disable-next-line @typescript-eslint/no-empty-object-type
@@ -69,6 +71,8 @@ function App() {
           onDismiss={() => setAutoLow(null)}
         />
       )}
+
+      {DEBUG && entered && <PerfOverlay />}
 
       {!entered && <LoadingScreen ready={ready} onEntered={handleEntered} />}
     </div>
