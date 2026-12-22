@@ -1,122 +1,82 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import {
+  Canvas,
+  extend,
+  type Catalogue,
+  type ThreeToJSXElements,
+} from "@react-three/fiber";
+import { OrbitControls } from "@react-three/drei";
+import { Suspense, useCallback, useState } from "react";
+import * as THREE from "three/webgpu";
+import { LoadingScreen } from "./components/LoadingScreen";
+import { PerfOverlay } from "./components/PerfOverlay";
+import { QualityNotice } from "./components/QualityNotice";
+import { Scene, type AutoLowInfo } from "./components/Scene";
+import { DEBUG } from "./lib/perf-monitor";
 
-function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+declare module "@react-three/fiber" {
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+  interface ThreeElements extends ThreeToJSXElements<typeof THREE> {}
 }
 
-export default App
+extend(THREE as unknown as Catalogue);
+
+function App() {
+  const [autoLow, setAutoLow] = useState<AutoLowInfo | null>(null);
+  const handleAutoLow = useCallback(
+    (info: AutoLowInfo) => setAutoLow(info),
+    [],
+  );
+
+  const [ready, setReady] = useState(false);
+  const handleReady = useCallback(() => setReady(true), []);
+
+  const [entered, setEntered] = useState(false);
+  const handleEntered = useCallback(() => setEntered(true), []);
+
+  return (
+    <div className="h-dvh w-full">
+      <Canvas
+        flat
+        frameloop="demand"
+        dpr={[1, 1]}
+        camera={{ position: [16, 4, 16], fov: 22.9 }}
+        gl={async (props) => {
+          const forceWebGL = new URLSearchParams(location.search).has("webgl");
+          const renderer = new THREE.WebGPURenderer({
+            ...(props as THREE.WebGPURendererParameters),
+            forceWebGL,
+          });
+          await renderer.init();
+          const isWebGL = (
+            renderer.backend as unknown as { isWebGLBackend?: boolean }
+          ).isWebGLBackend;
+          console.warn(`renderer backend: ${isWebGL ? "WebGL2" : "WebGPU"}`);
+          return renderer;
+        }}
+      >
+        <color attach="background" args={["#14161f"]} />
+        <Suspense fallback={null}>
+          <Scene onAutoLow={handleAutoLow} onReady={handleReady} />
+        </Suspense>
+        <OrbitControls maxPolarAngle={Math.PI / 2} />
+      </Canvas>
+
+      {autoLow && entered && (
+        <QualityNotice
+          ms={autoLow.ms}
+          onRestore={() => {
+            autoLow.restore();
+            setAutoLow(null);
+          }}
+          onDismiss={() => setAutoLow(null)}
+        />
+      )}
+
+      {DEBUG && entered && <PerfOverlay />}
+
+      {!entered && <LoadingScreen ready={ready} onEntered={handleEntered} />}
+    </div>
+  );
+}
+
+export default App;
