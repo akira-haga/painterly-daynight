@@ -1,15 +1,42 @@
-import { texture, uv, vec4 } from "three/tsl";
+import { float, Fn, mix, screenUV, texture, uv, vec2, vec4 } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { grainPass, type GrainNode } from "../effects/GrainNode";
 import { kuwaharaPass, type KuwaharaNode } from "../effects/KuwaharaNode";
 import { tensorPass } from "../effects/TensorNode";
 import { blurredTensor, withBakeState } from "./bake-utils";
 
-const BAKE_SIZE = 2048;
+// Close to the on-screen pixel density. A finer bake gets averaged away when it
+// is minified, which hides the brush strokes.
+const BAKE_SIZE = 1024;
 const TENSOR_SIZE = BAKE_SIZE / 2;
 // The filter is split into several draws so that a slow GPU never gets one
 // submission long enough to trip the driver watchdog.
 const TILES_PER_SIDE = 4;
+
+const EDGE_FADE_TEXELS = 3;
+
+// Islands are filtered separately, so their strokes do not line up where they
+// meet on the model. The original lightmap does, so fade to it at the borders.
+const blendIslandEdges = (
+  filteredNode: THREE.Node<"vec4">,
+  sourceNode: THREE.TextureNode,
+  lightmap: THREE.Texture,
+) =>
+  Fn(() => {
+    const coverage = float(0).toVar();
+    for (const radius of [EDGE_FADE_TEXELS / 2, EDGE_FADE_TEXELS]) {
+      for (let i = 0; i < 8; i++) {
+        const angle = (i * Math.PI) / 4;
+        const offset = vec2(Math.cos(angle), Math.sin(angle)).mul(
+          radius / BAKE_SIZE,
+        );
+        coverage.addAssign(sourceNode.sample(screenUV.add(offset)).a.div(16));
+      }
+    }
+    const original = texture(lightmap, screenUV).rgb;
+    const fade = coverage.smoothstep(0.55, 1);
+    return vec4(mix(original, filteredNode.rgb, fade), 1);
+  })();
 
 // Runs the grain and Kuwahara passes once in UV space, so the result can be
 // used as a regular lightmap with no per-frame filtering cost.
@@ -65,7 +92,11 @@ export function createLightmapKuwahara(
     true,
   ) as unknown as KuwaharaNode;
   const kuwaharaMaterial = new THREE.NodeMaterial();
-  kuwaharaMaterial.fragmentNode = kuwaharaNode;
+  kuwaharaMaterial.fragmentNode = blendIslandEdges(
+    kuwaharaNode,
+    sourceNode,
+    lightmap,
+  );
   const quad = new THREE.QuadMesh(tensorMaterial);
 
   const bake = (radius: number, grain: number) => {
