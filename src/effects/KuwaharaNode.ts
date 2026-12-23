@@ -14,7 +14,7 @@ import {
 } from "three/tsl";
 import * as THREE from "three/webgpu";
 
-export class KuwaharaNode extends THREE.Node {
+export class KuwaharaNode extends THREE.Node<"vec4"> {
   colorNode: THREE.TextureNode;
   tensorNode: THREE.Node;
   radius: THREE.UniformNode<"float", number>;

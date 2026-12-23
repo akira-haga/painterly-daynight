@@ -51,7 +51,7 @@ export function useKuwaharaControls() {
     mode: { value: "texture", options: ["texture", "screen"] },
     textureRadius: { value: 9, min: 1, max: 20, step: 1, label: "tex radius" },
     textureGrain: {
-      value: 0.02,
+      value: 0.12,
       min: 0,
       max: 0.15,
       step: 0.0025,
