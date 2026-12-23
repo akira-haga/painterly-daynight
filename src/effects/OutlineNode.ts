@@ -1,9 +1,8 @@
 import {
   float,
   Fn,
+  If,
   mix,
-  mx_fractal_noise_float,
-  mx_fractal_noise_vec3,
   nodeObject,
   perspectiveDepthToViewZ,
   screenSize,
@@ -15,6 +14,7 @@ import {
   vec4,
 } from "three/tsl";
 import * as THREE from "three/webgpu";
+import { sampleNoise } from "./noise";
 
 const sobelGradient = (
   sampleAt: (dx: number, dy: number) => THREE.Node<"float">,
@@ -65,6 +65,7 @@ export class OutlineNode extends THREE.Node<"vec4"> {
   breakScale: THREE.UniformNode<"float", number>;
   breakAniso: THREE.UniformNode<"float", number>;
   breakBias: THREE.UniformNode<"float", number>;
+  noiseNode: THREE.TextureNode;
   paperNode: THREE.TextureNode;
   paperAmount: THREE.UniformNode<"float", number>;
   paperThreshold: THREE.UniformNode<"float", number>;
@@ -77,6 +78,7 @@ export class OutlineNode extends THREE.Node<"vec4"> {
     depthNode: THREE.TextureNode,
     camera: THREE.PerspectiveCamera,
     paperTexture: THREE.Texture,
+    noiseTexture: THREE.Texture,
   ) {
     super("vec4");
     this.colorNode = colorNode;
@@ -96,6 +98,7 @@ export class OutlineNode extends THREE.Node<"vec4"> {
     this.breakScale = uniform(38);
     this.breakAniso = uniform(0.12);
     this.breakBias = uniform(0.5);
+    this.noiseNode = texture(noiseTexture);
     this.paperNode = texture(paperTexture);
     this.paperAmount = uniform(0);
     this.paperThreshold = uniform(0.5);
@@ -112,7 +115,7 @@ export class OutlineNode extends THREE.Node<"vec4"> {
       const texel = vec2(1).div(screenSize);
 
       const noiseUv = screenUV.mul(this.wobbleScale);
-      const wobbleNoise = mx_fractal_noise_vec3(vec3(noiseUv, 0), 3, 2, 0.5, 1);
+      const wobbleNoise = sampleNoise(this.noiseNode, noiseUv);
       const wobbleOffset = wobbleNoise.xy.mul(this.wobbleAmount).mul(texel);
       const wobbledUv = screenUV.add(wobbleOffset).toVar();
       const tapUv = (dx: number, dy: number) =>
@@ -156,29 +159,32 @@ export class OutlineNode extends THREE.Node<"vec4"> {
         .dot(normalDir)
         .mul(this.breakScale)
         .mul(this.breakAniso);
-      const breakNoise = mx_fractal_noise_float(
-        vec3(alongLine, acrossLine, 0),
-        3,
-        2,
-        0.5,
-        1,
-      );
+      const breakNoise = sampleNoise(
+        this.noiseNode,
+        vec2(alongLine, acrossLine),
+      ).b;
 
       const breakThreshold = mix(float(-1), float(0.9), this.breakAmount);
       const keepMask = breakNoise
         .smoothstep(breakThreshold.sub(0.12), breakThreshold.add(0.12))
         .toVar();
 
-      const paperRepeat = screenSize.div(this.paperSize.mul(this.paperScale));
-      const paperUv = mix(screenUV, screenUV.mul(paperRepeat), this.paperTile);
-      const paperLuma = this.paperNode
-        .sample(paperUv)
-        .rgb.dot(vec3(0.299, 0.587, 0.114));
-      const paperMask = paperLuma.smoothstep(
-        this.paperThreshold.sub(0.15),
-        this.paperThreshold.add(0.15),
-      );
-      keepMask.mulAssign(mix(float(1), paperMask, this.paperAmount));
+      If(this.paperAmount.greaterThan(0), () => {
+        const paperRepeat = screenSize.div(this.paperSize.mul(this.paperScale));
+        const paperUv = mix(
+          screenUV,
+          screenUV.mul(paperRepeat),
+          this.paperTile,
+        );
+        const paperLuma = this.paperNode
+          .sample(paperUv)
+          .rgb.dot(vec3(0.299, 0.587, 0.114));
+        const paperMask = paperLuma.smoothstep(
+          this.paperThreshold.sub(0.15),
+          this.paperThreshold.add(0.15),
+        );
+        keepMask.mulAssign(mix(float(1), paperMask, this.paperAmount));
+      });
 
       const resistance = lineMask.mul(this.breakBias).clamp(0, 1);
       lineMask.mulAssign(mix(keepMask, float(1), resistance));
@@ -196,4 +202,8 @@ export const outlinePass = (
   depthNode: THREE.TextureNode,
   camera: THREE.PerspectiveCamera,
   paperTexture: THREE.Texture,
-) => nodeObject(new OutlineNode(colorNode, depthNode, camera, paperTexture));
+  noiseTexture: THREE.Texture,
+) =>
+  nodeObject(
+    new OutlineNode(colorNode, depthNode, camera, paperTexture, noiseTexture),
+  );

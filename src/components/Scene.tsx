@@ -13,6 +13,7 @@ import { outlinePass, type OutlineNode } from "../effects/OutlineNode";
 import { finalPass, type FinalNode } from "../effects/FinalNode";
 import { createQualityProbe } from "../lib/auto-quality";
 import { createMottleTexture } from "../lib/mottle-texture";
+import { createNoiseTexture } from "../lib/noise-texture";
 import { createPerfMonitor, DEBUG, publishPerf } from "../lib/perf-monitor";
 import { requestFrames, stopFrames } from "../lib/render-ticker";
 import { useKuwaharaControls, useSceneControls } from "./scene-controls";
@@ -53,6 +54,12 @@ export function Scene({
     return () => mottle.dispose();
   }, [mottle]);
 
+  const noise = useMemo(() => createNoiseTexture(gl), [gl]);
+  useLayoutEffect(() => {
+    noise.bake();
+    return () => noise.dispose();
+  }, [noise]);
+
   const sceneNodes = useMemo(() => {
     const scenePass = pass(scene, camera);
     const color = scenePass.getTextureNode("output");
@@ -84,6 +91,7 @@ export function Scene({
       depth,
       camera as THREE.PerspectiveCamera,
       paperTexture,
+      noise.texture,
     ) as unknown as OutlineNode;
     const finalNode = finalPass(
       outlineNode,
@@ -99,7 +107,7 @@ export function Scene({
       outlineNode,
       finalNode,
     };
-  }, [gl, scene, camera, paperTexture, isScreenKuwahara, mottle]);
+  }, [gl, scene, camera, paperTexture, isScreenKuwahara, mottle, noise]);
   const { renderPipeline, brushNode } = sceneNodes;
 
   const { brushEnabled, quality, setControls } = useSceneControls(
