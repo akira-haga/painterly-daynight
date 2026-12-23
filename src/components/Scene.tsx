@@ -1,19 +1,21 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useTexture } from "@react-three/drei";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { pass, rtt } from "three/tsl";
 import * as THREE from "three/webgpu";
 import { gaussianBlur } from "three/addons/tsl/display/GaussianBlurNode.js";
 import { brushPass, type BrushNode } from "../effects/BrushNode";
 import { grainPass, type GrainNode } from "../effects/GrainNode";
+import { mottlePass, type MottleNode } from "../effects/MottleNode";
 import { tensorPass } from "../effects/TensorNode";
 import { kuwaharaPass, type KuwaharaNode } from "../effects/KuwaharaNode";
 import { outlinePass, type OutlineNode } from "../effects/OutlineNode";
 import { finalPass, type FinalNode } from "../effects/FinalNode";
 import { createQualityProbe } from "../lib/auto-quality";
+import { createMottleTexture } from "../lib/mottle-texture";
 import { createPerfMonitor, DEBUG, publishPerf } from "../lib/perf-monitor";
 import { requestFrames, stopFrames } from "../lib/render-ticker";
-import { useSceneControls } from "./scene-controls";
+import { useKuwaharaControls, useSceneControls } from "./scene-controls";
 import { Model } from "./Model";
 
 const BRUSH_FPS = 20;
@@ -42,24 +44,43 @@ export function Scene({
     loaded.wrapT = THREE.RepeatWrapping;
   });
 
+  const { mode, textureRadius, textureGrain } = useKuwaharaControls();
+  const isScreenKuwahara = mode === "screen";
+
+  const mottle = useMemo(() => createMottleTexture(gl), [gl]);
+  useLayoutEffect(() => {
+    mottle.bake();
+    return () => mottle.dispose();
+  }, [mottle]);
+
   const sceneNodes = useMemo(() => {
     const scenePass = pass(scene, camera);
     const color = scenePass.getTextureNode("output");
     const depth = scenePass.getTextureNode("depth");
     const brushNode = brushPass(color) as unknown as BrushNode;
-    const grainNode = grainPass(brushNode) as unknown as GrainNode;
-    const grainedColor = rtt(grainNode, null, null, {
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
-    });
-    const tensorNode = gaussianBlur(tensorPass(grainedColor), 1, 2);
-    const kuwaharaNode = kuwaharaPass(
-      grainedColor,
-      tensorNode,
-    ) as unknown as KuwaharaNode;
-    const kuwaharaTexture = rtt(kuwaharaNode);
+
+    const createScreenKuwahara = () => {
+      const grainNode = grainPass(brushNode) as unknown as GrainNode;
+      const grainedColor = rtt(grainNode, null, null, {
+        minFilter: THREE.NearestFilter,
+        magFilter: THREE.NearestFilter,
+      });
+      const tensorNode = gaussianBlur(tensorPass(grainedColor), 1, 2);
+      const kuwaharaNode = kuwaharaPass(
+        grainedColor,
+        tensorNode,
+      ) as unknown as KuwaharaNode;
+      const kuwaharaTexture = rtt(kuwaharaNode);
+      return { grainNode, tensorNode, kuwaharaNode, kuwaharaTexture };
+    };
+    const screenKuwahara = isScreenKuwahara ? createScreenKuwahara() : null;
+
+    const mottleNode = isScreenKuwahara
+      ? null
+      : (mottlePass(brushNode, mottle.texture) as unknown as MottleNode);
+
     const outlineNode = outlinePass(
-      kuwaharaTexture,
+      screenKuwahara?.kuwaharaTexture ?? rtt(mottleNode!),
       depth,
       camera as THREE.PerspectiveCamera,
       paperTexture,
@@ -73,14 +94,12 @@ export function Scene({
     return {
       renderPipeline,
       brushNode,
-      grainNode,
-      tensorNode,
-      kuwaharaNode,
-      kuwaharaTexture,
+      screenKuwahara,
+      mottleNode,
       outlineNode,
       finalNode,
     };
-  }, [gl, scene, camera, paperTexture]);
+  }, [gl, scene, camera, paperTexture, isScreenKuwahara, mottle]);
   const { renderPipeline, brushNode } = sceneNodes;
 
   const { brushEnabled, quality, setControls } = useSceneControls(
@@ -90,6 +109,12 @@ export function Scene({
   const lowQuality = quality === "low";
   const isMeasuring = quality === "auto";
   const hasDrawn = useRef(false);
+
+  const lightmapFilter = useMemo(
+    () =>
+      isScreenKuwahara ? null : { radius: textureRadius, grain: textureGrain },
+    [isScreenKuwahara, textureRadius, textureGrain],
+  );
 
   useEffect(() => {
     if (!new URLSearchParams(location.search).has("low")) return;
@@ -191,5 +216,5 @@ export function Scene({
     }
   }, 1);
 
-  return <Model />;
+  return <Model filter={lightmapFilter} />;
 }

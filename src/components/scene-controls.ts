@@ -4,16 +4,22 @@ import type { BrushNode } from "../effects/BrushNode";
 import type { FinalNode } from "../effects/FinalNode";
 import type { GrainNode } from "../effects/GrainNode";
 import type { KuwaharaNode } from "../effects/KuwaharaNode";
+import type { MottleNode } from "../effects/MottleNode";
 import type { OutlineNode } from "../effects/OutlineNode";
 import { LOW_KUWAHARA_SCALE } from "../lib/auto-quality";
 
 type SceneNodes = {
   renderPipeline: THREE.RenderPipeline;
   brushNode: BrushNode;
-  grainNode: GrainNode;
-  tensorNode: THREE.Node;
-  kuwaharaNode: KuwaharaNode;
-  kuwaharaTexture: THREE.RTTNode;
+  // null when the lightmap itself is filtered instead of the screen
+  screenKuwahara: {
+    grainNode: GrainNode;
+    tensorNode: THREE.Node;
+    kuwaharaNode: KuwaharaNode;
+    kuwaharaTexture: THREE.RTTNode;
+  } | null;
+  // Replaces the grain on flat areas when there is no screen-space filter
+  mottleNode: MottleNode | null;
   outlineNode: OutlineNode;
   finalNode: FinalNode;
 };
@@ -39,14 +45,27 @@ const setOutput = (
   renderPipeline.needsUpdate = true;
 };
 
+export function useKuwaharaControls() {
+  return useControls("kuwahara", {
+    // texture: filter the lightmap once / screen: filter every frame
+    mode: { value: "texture", options: ["texture", "screen"] },
+    textureRadius: { value: 9, min: 1, max: 20, step: 1, label: "tex radius" },
+    textureGrain: {
+      value: 0.02,
+      min: 0,
+      max: 0.15,
+      step: 0.0025,
+      label: "tex grain",
+    },
+  });
+}
+
 export function useSceneControls(nodes: SceneNodes, invalidate: () => void) {
   const {
     renderPipeline,
     brushNode,
-    grainNode,
-    tensorNode,
-    kuwaharaNode,
-    kuwaharaTexture,
+    screenKuwahara,
+    mottleNode,
     outlineNode,
     finalNode,
   } = nodes;
@@ -65,9 +84,11 @@ export function useSceneControls(nodes: SceneNodes, invalidate: () => void) {
   };
 
   const applyPasses = (passes: PassToggles) => {
-    let outputNode: THREE.Node = grainNode;
-    if (passes.tensor) outputNode = tensorNode;
-    if (passes.kuwahara) outputNode = kuwaharaNode;
+    let outputNode: THREE.Node =
+      screenKuwahara?.grainNode ?? mottleNode ?? brushNode;
+    if (screenKuwahara && passes.tensor) outputNode = screenKuwahara.tensorNode;
+    if (screenKuwahara && passes.kuwahara)
+      outputNode = screenKuwahara.kuwaharaNode;
     if (passes.outline) outputNode = outlineNode;
     if (passes.final) outputNode = finalNode;
     setOutput(renderPipeline, outputNode, !passes.final);
@@ -81,6 +102,8 @@ export function useSceneControls(nodes: SceneNodes, invalidate: () => void) {
   ) => update(brushNode.strength, enabled && quality !== "low" ? strength : 0);
 
   const applyKuwahara = (radius: number, quality: string) => {
+    if (!screenKuwahara) return;
+    const { kuwaharaNode, kuwaharaTexture } = screenKuwahara;
     const scale = quality === "low" ? LOW_KUWAHARA_SCALE : 1;
     kuwaharaTexture.setResolutionScale(scale);
     update(kuwaharaNode.radius, Math.max(1, Math.round(radius * scale)));
@@ -166,7 +189,10 @@ export function useSceneControls(nodes: SceneNodes, invalidate: () => void) {
         max: 0.15,
         step: 0.0025,
         label: "grain",
-        onChange: (value: number) => update(grainNode.amount, value),
+        onChange: (value: number) => {
+          if (screenKuwahara) update(screenKuwahara.grainNode.amount, value);
+          if (mottleNode) update(mottleNode.amount, value);
+        },
       },
       outline: folder({
         thickness: {
