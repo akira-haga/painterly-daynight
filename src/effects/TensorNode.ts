@@ -1,19 +1,38 @@
 import * as THREE from "three/webgpu";
-import { Fn, nodeObject, screenSize, screenUV, vec2, vec4 } from "three/tsl";
+import {
+  Fn,
+  mix,
+  nodeObject,
+  screenSize,
+  screenUV,
+  step,
+  vec2,
+  vec4,
+} from "three/tsl";
 
 export class TensorNode extends THREE.Node {
   inputNode: THREE.TextureNode;
+  masked: boolean;
 
-  constructor(inputNode: THREE.TextureNode) {
+  constructor(inputNode: THREE.TextureNode, masked = false) {
     super("vec4");
     this.inputNode = inputNode;
+    this.masked = masked;
   }
 
   setup() {
     return Fn(() => {
       const texel = vec2(1).div(screenSize);
-      const sampleAt = (dx: number, dy: number) =>
-        this.inputNode.sample(screenUV.add(vec2(dx, -dy).mul(texel))).rgb;
+      const center = this.inputNode.sample(screenUV).toVar();
+      const sampleAt = (dx: number, dy: number) => {
+        const color = this.inputNode.sample(
+          screenUV.add(vec2(dx, -dy).mul(texel)),
+        );
+        // Treat uncovered texels as flat so mask borders are not edges.
+        return this.masked
+          ? mix(center.rgb, color.rgb, step(0.999, color.a.min(center.a)))
+          : color.rgb;
+      };
 
       const tx0y0 = sampleAt(-1, -1);
       const tx0y1 = sampleAt(-1, 0);
@@ -45,5 +64,5 @@ export class TensorNode extends THREE.Node {
   }
 }
 
-export const tensorPass = (node: THREE.TextureNode) =>
-  nodeObject(new TensorNode(node));
+export const tensorPass = (node: THREE.TextureNode, masked = false) =>
+  nodeObject(new TensorNode(node, masked));

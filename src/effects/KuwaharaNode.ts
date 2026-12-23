@@ -6,6 +6,7 @@ import {
   nodeObject,
   screenSize,
   screenUV,
+  step,
   uniform,
   vec2,
   vec3,
@@ -17,16 +18,19 @@ export class KuwaharaNode extends THREE.Node {
   colorNode: THREE.TextureNode;
   tensorNode: THREE.Node;
   radius: THREE.UniformNode<"float", number>;
+  masked: boolean;
 
   constructor(
     colorNode: THREE.TextureNode,
     tensorNode: THREE.Node,
     radius = 6,
+    masked = false,
   ) {
     super("vec4");
     this.colorNode = colorNode;
     this.tensorNode = tensorNode;
     this.radius = uniform(radius);
+    this.masked = masked;
   }
 
   setup() {
@@ -35,7 +39,7 @@ export class KuwaharaNode extends THREE.Node {
       const sampleAt = (sampleOffset: THREE.Node<"vec2">) =>
         this.colorNode.sample(
           screenUV.add(sampleOffset.mul(vec2(1, -1)).mul(texel)),
-        ).rgb;
+        );
 
       const tensor = (this.tensorNode as THREE.Node<"vec4">).toVar();
       const jxx = tensor.x;
@@ -115,7 +119,8 @@ export class KuwaharaNode extends THREE.Node {
                 .add(ellipseOffset.y.mul(gradientDir.x)),
             );
 
-            const sampleColor = sampleAt(sampleOffset);
+            const colorSample = sampleAt(sampleOffset).toVar();
+            const sampleColor = colorSample.rgb;
             const sectorPos = vec2(offsetAngle.cos(), offsetAngle.sin()).mul(
               r.div(clampedRadius),
             );
@@ -127,7 +132,11 @@ export class KuwaharaNode extends THREE.Node {
               .negate()
               .div(radialSigma.mul(radialSigma).mul(2))
               .exp();
-            const weight = weightBase.max(0).pow(2).mul(radialFalloff);
+            const sectorWeight = weightBase.max(0).pow(2).mul(radialFalloff);
+            // With a mask, alpha 0 texels must not bleed into the result.
+            const weight = this.masked
+              ? sectorWeight.mul(step(0.999, colorSample.a))
+              : sectorWeight;
 
             weightedSum.addAssign(sampleColor.mul(weight));
             weightedSqSum.addAssign(sampleColor.mul(sampleColor).mul(weight));
@@ -135,17 +144,25 @@ export class KuwaharaNode extends THREE.Node {
           },
         );
 
-        const avgColor = weightedSum.div(totalWeight);
+        const avgColor = weightedSum.div(
+          this.masked ? totalWeight.max(1e-6) : totalWeight,
+        );
         const variance = weightedSqSum
           .div(totalWeight)
           .sub(avgColor.mul(avgColor))
           .dot(vec3(0.299, 0.587, 0.114))
           .toVar();
 
-        If(variance.lessThan(minVariance), () => {
-          minVariance.assign(variance);
-          finalColor.assign(avgColor);
-        });
+        const isCandidate = variance.lessThan(minVariance);
+        If(
+          this.masked
+            ? isCandidate.and(totalWeight.greaterThan(1e-3))
+            : isCandidate,
+          () => {
+            minVariance.assign(variance);
+            finalColor.assign(avgColor);
+          },
+        );
       });
 
       return vec4(finalColor, 1);
@@ -157,4 +174,5 @@ export const kuwaharaPass = (
   colorNode: THREE.TextureNode,
   tensorNode: THREE.Node,
   radius = 6,
-) => nodeObject(new KuwaharaNode(colorNode, tensorNode, radius));
+  masked = false,
+) => nodeObject(new KuwaharaNode(colorNode, tensorNode, radius, masked));
